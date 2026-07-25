@@ -1,0 +1,116 @@
+-- نظام تداول يدوي مع خاصية التجميد
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+-- RemoteEvents للتواصل مع العملاء
+local TradeRequest = Instance.new("RemoteEvent")
+local TradeResponse = Instance.new("RemoteEvent")
+local TradeUpdate = Instance.new("RemoteEvent")
+local TradeConfirm = Instance.new("RemoteEvent")
+local TradeCancel = Instance.new("RemoteEvent")
+
+TradeRequest.Name = "TradeRequest"
+TradeResponse.Name = "TradeResponse"
+TradeUpdate.Name = "TradeUpdate"
+TradeConfirm.Name = "TradeConfirm"
+TradeCancel.Name = "TradeCancel"
+
+for _, ev in pairs({TradeRequest, TradeResponse, TradeUpdate, TradeConfirm, TradeCancel}) do
+    ev.Parent = ReplicatedStorage
+end
+
+-- جلسات التداول النشطة
+local ActiveTrades = {}
+
+-- دالة لبدء جلسة تداول جديدة
+local function StartTrade(player1, player2)
+    if ActiveTrades[player1] or ActiveTrades[player2] then
+        return false -- أحد اللاعبين مشغول
+    end
+    
+    local tradeSession = {
+        players = {player1, player2},
+        offers = { -- كل لاعب هيحط عروضه هنا
+            [player1] = {},
+            [player2] = {}
+        },
+        confirmed = { -- مين ضغط تأكيد
+            [player1] = false,
+            [player2] = false
+        },
+        frozen = { -- واجهة كل لاعب متجمدة على الوضع اللي شايفه
+            [player1] = {},
+            [player2] = {}
+        }
+    }
+    
+    ActiveTrades[player1] = tradeSession
+    ActiveTrades[player2] = tradeSession
+    
+    -- إرسال طلب للطرف التاني
+    TradeRequest:FireClient(player2, player1)
+    return true
+end
+
+-- لما لاعب يضيف أو يشيل حاجة من العرض
+TradeUpdate.OnServerEvent:Connect(function(player, itemData)
+    local session = ActiveTrades[player]
+    if not session then return end
+    
+    -- تحديث العرض الخاص باللاعب (مش متجمد)
+    if not session.confirmed[player] then
+        session.offers[player] = itemData
+        -- إرسال التحديث للاعب نفسه بس عشان يشوف تغييراته
+        TradeUpdate:FireClient(player, session.offers[player])
+    end
+end)
+
+-- لما لاعب يضغط تأكيد
+TradeConfirm.OnServerEvent:Connect(function(player)
+    local session = ActiveTrades[player]
+    if not session then return end
+    
+    -- تجميد العرض النهائي للاعب
+    session.frozen[player] = table.clone(session.offers[player])
+    session.confirmed[player] = true
+    
+    -- إعلام اللاعب إنه أكد
+    TradeConfirm:FireClient(player, true)
+    
+    -- لو التاني أكد قبل كده، نفذ التداول
+    local other = session.players[1] == player and session.players[2] or session.players[1]
+    if session.confirmed[other] then
+        -- قارن العروض النهائية المتجمدة
+        local offer1 = session.frozen[session.players[1]]
+        local offer2 = session.frozen[session.players[2]]
+        
+        -- هنا تنفذ عملية التبادل الفعلية (مثال)
+        print("تم التداول بين", session.players[1].Name, "و", session.players[2].Name)
+        print("العرض 1:", offer1)
+        print("العرض 2:", offer2)
+        
+        -- إنهاء الجلسة
+        ActiveTrades[session.players[1]] = nil
+        ActiveTrades[session.players[2]] = nil
+        
+        -- إعلام الجميع بالانتهاء
+        TradeResponse:FireClient(session.players[1], "Completed")
+        TradeResponse:FireClient(session.players[2], "Completed")
+    end
+end)
+
+-- إلغاء التداول
+TradeCancel.OnServerEvent:Connect(function(player)
+    local session = ActiveTrades[player]
+    if not session then return end
+    
+    for _, p in pairs(session.players) do
+        ActiveTrades[p] = nil
+        TradeResponse:FireClient(p, "Cancelled")
+    end
+end)
+
+-- استقبال طلب تداول من لاعب
+TradeRequest.OnServerEvent:Connect(function(player, targetPlayer)
+    StartTrade(player, targetPlayer)
+end)
