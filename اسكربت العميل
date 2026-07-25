@@ -1,0 +1,241 @@
+-- عميل نظام التداول
+local Players = game:GetService("Players")
+local Player = Players.LocalPlayer
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local TradeRequest = ReplicatedStorage:FindFirstChild("TradeRequest")
+local TradeResponse = ReplicatedStorage:FindFirstChild("TradeResponse")
+local TradeUpdate = ReplicatedStorage:FindFirstChild("TradeUpdate")
+local TradeConfirm = ReplicatedStorage:FindFirstChild("TradeConfirm")
+local TradeCancel = ReplicatedStorage:FindFirstChild("TradeCancel")
+
+-- واجهة التداول (هتنشأ عند الطلب)
+local TradeGui = nil
+local CurrentTrade = nil -- الطرف التاني
+local MyOffer = {} -- الأغراض اللي أنا عارضها
+local IsConfirmed = false
+
+-- دالة لإنشاء الواجهة
+local function CreateTradeUI(otherPlayer)
+    local gui = Instance.new("ScreenGui")
+    gui.Parent = Player:WaitForChild("PlayerGui")
+    gui.Name = "TradeGUI"
+    
+    -- خلفية
+    local frame = Instance.new("Frame")
+    frame.Parent = gui
+    frame.Size = UDim2.new(0, 400, 0, 300)
+    frame.Position = UDim2.new(0.5, -200, 0.5, -150)
+    frame.BackgroundColor3 = Color3.new(0.1, 0.1, 0.2)
+    frame.BackgroundTransparency = 0.2
+    frame.BorderSizePixel = 0
+    frame.Active = true
+    frame.Draggable = true
+    
+    local corner = Instance.new("UICorner")
+    corner.Parent = frame
+    corner.CornerRadius = UDim.new(0, 12)
+    
+    -- عنوان التداول مع اللاعب
+    local title = Instance.new("TextLabel")
+    title.Parent = frame
+    title.Size = UDim2.new(1, 0, 0, 40)
+    title.BackgroundTransparency = 1
+    title.Text = "🔄 التداول مع " .. otherPlayer.Name
+    title.TextColor3 = Color3.new(1, 1, 1)
+    title.Font = Enum.Font.GothamBold
+    title.TextScaled = true
+    
+    -- عرض الأغراض (هنا هتحط أزرار أو قائمة)
+    local itemsLabel = Instance.new("TextLabel")
+    itemsLabel.Parent = frame
+    itemsLabel.Position = UDim2.new(0, 10, 0.2, 0)
+    itemsLabel.Size = UDim2.new(1, -20, 0, 30)
+    itemsLabel.BackgroundTransparency = 1
+    itemsLabel.Text = "أغراضك: (اضغط لإضافة/شيل)"
+    itemsLabel.TextColor3 = Color3.new(0.7, 0.7, 0.7)
+    itemsLabel.Font = Enum.Font.GothamMedium
+    itemsLabel.TextScaled = true
+    
+    -- هنا هتظهر الأغراض اللي اختارتها (كمثال)
+    local itemsList = Instance.new("TextLabel")
+    itemsList.Parent = frame
+    itemsList.Position = UDim2.new(0.1, 0, 0.3, 0)
+    itemsList.Size = UDim2.new(0.8, 0, 0, 80)
+    itemsList.BackgroundColor3 = Color3.new(0.2, 0.2, 0.3)
+    itemsList.BackgroundTransparency = 0.3
+    itemsList.Text = "لا توجد أغراض"
+    itemsList.TextColor3 = Color3.new(1, 1, 1)
+    itemsList.Font = Enum.Font.GothamMedium
+    itemsList.TextScaled = true
+    itemsList.TextWrapped = true
+    
+    local itemsCorner = Instance.new("UICorner")
+    itemsCorner.Parent = itemsList
+    itemsCorner.CornerRadius = UDim.new(0, 6)
+    
+    -- زر تأكيد
+    local confirmBtn = Instance.new("TextButton")
+    confirmBtn.Parent = frame
+    confirmBtn.Position = UDim2.new(0.05, 0, 0.75, 0)
+    confirmBtn.Size = UDim2.new(0.4, 0, 0, 40)
+    confirmBtn.BackgroundColor3 = Color3.new(0.2, 0.6, 0.2)
+    confirmBtn.Text = "✅ تأكيد"
+    confirmBtn.TextColor3 = Color3.new(1, 1, 1)
+    confirmBtn.Font = Enum.Font.GothamBold
+    confirmBtn.TextScaled = true
+    confirmBtn.BorderSizePixel = 0
+    
+    local confirmCorner = Instance.new("UICorner")
+    confirmCorner.Parent = confirmBtn
+    confirmCorner.CornerRadius = UDim.new(0, 8)
+    
+    -- زر إلغاء
+    local cancelBtn = Instance.new("TextButton")
+    cancelBtn.Parent = frame
+    cancelBtn.Position = UDim2.new(0.55, 0, 0.75, 0)
+    cancelBtn.Size = UDim2.new(0.4, 0, 0, 40)
+    cancelBtn.BackgroundColor3 = Color3.new(0.6, 0.2, 0.2)
+    cancelBtn.Text = "❌ إلغاء"
+    cancelBtn.TextColor3 = Color3.new(1, 1, 1)
+    cancelBtn.Font = Enum.Font.GothamBold
+    cancelBtn.TextScaled = true
+    cancelBtn.BorderSizePixel = 0
+    
+    local cancelCorner = Instance.new("UICorner")
+    cancelCorner.Parent = cancelBtn
+    cancelCorner.CornerRadius = UDim.new(0, 8)
+    
+    -- حالة التداول
+    local statusLabel = Instance.new("TextLabel")
+    statusLabel.Parent = frame
+    statusLabel.Position = UDim2.new(0, 0, 0.9, 0)
+    statusLabel.Size = UDim2.new(1, 0, 0, 30)
+    statusLabel.BackgroundTransparency = 1
+    statusLabel.Text = "في انتظار تأكيد الطرف الآخر"
+    statusLabel.TextColor3 = Color3.new(1, 1, 0.5)
+    statusLabel.Font = Enum.Font.GothamMedium
+    statusLabel.TextScaled = true
+    
+    -- أحداث الأزرار
+    confirmBtn.MouseButton1Click:Connect(function()
+        if not IsConfirmed then
+            IsConfirmed = true
+            confirmBtn.BackgroundColor3 = Color3.new(0.3, 0.8, 0.3)
+            confirmBtn.Text = "⏳ تم التأكيد"
+            TradeConfirm:FireServer()
+            statusLabel.Text = "✅ أنت أكدت، في انتظار الطرف الآخر..."
+            statusLabel.TextColor3 = Color3.new(0.5, 1, 0.5)
+            
+            -- تجميد الواجهة (ممنوع التعديل)
+            itemsList.Text = "🔒 تم تأكيد العرض، لا يمكن التعديل"
+            itemsList.BackgroundColor3 = Color3.new(0.3, 0.3, 0.4)
+        end
+    end)
+    
+    cancelBtn.MouseButton1Click:Connect(function()
+        TradeCancel:FireServer()
+        gui:Destroy()
+    end)
+    
+    -- إضافة أغراض وهمية (للاختبار)
+    -- لو ضغطت على قائمة الأغراض، هتضيف/تشيل حاجة
+    local function AddItem(itemName)
+        if IsConfirmed then
+            print("لا يمكن التعديل بعد التأكيد!")
+            return
+        end
+        
+        -- لو الحاجة موجودة، اشلها
+        for i, item in pairs(MyOffer) do
+            if item == itemName then
+                table.remove(MyOffer, i)
+                -- تحديث العرض
+                TradeUpdate:FireServer(MyOffer)
+                return
+            end
+        end
+        
+        -- لو مش موجودة، ضيفها
+        table.insert(MyOffer, itemName)
+        TradeUpdate:FireServer(MyOffer)
+    end
+    
+    -- مثال: أضف أزرار أغراض وهمية (للاختبار)
+    local function CreateItemButton(name, pos)
+        local btn = Instance.new("TextButton")
+        btn.Parent = frame
+        btn.Position = UDim2.new(0.05, 0, pos, 0)
+        btn.Size = UDim2.new(0.3, 0, 0, 30)
+        btn.BackgroundColor3 = Color3.new(0.2, 0.2, 0.3)
+        btn.Text = name
+        btn.TextColor3 = Color3.new(1, 1, 1)
+        btn.Font = Enum.Font.GothamMedium
+        btn.TextScaled = true
+        btn.BorderSizePixel = 0
+        
+        local btnCorner = Instance.new("UICorner")
+        btnCorner.Parent = btn
+        btnCorner.CornerRadius = UDim.new(0, 6)
+        
+        btn.MouseButton1Click:Connect(function()
+            AddItem(name)
+        end)
+    end
+    
+    -- أضف 3 أغراض وهمية
+    CreateItemButton("سيف 🔪", 0.45)
+    CreateItemButton("درع 🛡️", 0.55)
+    CreateItemButton("خاتم 💍", 0.65)
+    
+    -- استقبال تحديثات من السيرفر
+    TradeUpdate.OnClientEvent:Connect(function(updatedOffer)
+        MyOffer = updatedOffer
+        local text = #MyOffer > 0 and table.concat(MyOffer, ", ") or "لا توجد أغراض"
+        itemsList.Text = text
+    end)
+    
+    -- استقبال تأكيد من السيرفر
+    TradeConfirm.OnClientEvent:Connect(function(confirmed)
+        if confirmed then
+            statusLabel.Text = "✅ تم تأكيد الطرف الآخر! جاري التنفيذ..."
+            statusLabel.TextColor3 = Color3.new(0.5, 1, 0.5)
+        end
+    end)
+    
+    return gui
+end
+
+-- استقبال طلب تداول من لاعب آخر
+TradeRequest.OnClientEvent:Connect(function(otherPlayer)
+    if TradeGui then TradeGui:Destroy() end
+    TradeGui = CreateTradeUI(otherPlayer)
+    CurrentTrade = otherPlayer
+end)
+
+-- استقبال ردود السيرفر (إلغاء أو اكتمال)
+TradeResponse.OnClientEvent:Connect(function(status)
+    if status == "Cancelled" then
+        if TradeGui then
+            TradeGui:Destroy()
+            TradeGui = nil
+        end
+        print("❌ تم إلغاء التداول")
+    elseif status == "Completed" then
+        if TradeGui then
+            TradeGui:Destroy()
+            TradeGui = nil
+        end
+        print("✅ تم التداول بنجاح!")
+    end
+end)
+
+-- دالة لبدء التداول (استخدمها من أي مكان)
+_G.StartTrade = function(targetPlayerName)
+    local target = Players:FindFirstChild(targetPlayerName)
+    if target then
+        TradeRequest:FireServer(target)
+    end
+end
+
+print("🔄 نظام التداول اليدوي جاهز! استخدم _G.StartTrade('اسم_اللاعب')")
